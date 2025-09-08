@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import os
 
@@ -39,11 +40,65 @@ async def sts_receiver(sts_ws, twilio_ws, streamsid_queue):
     pass
 
 
-# Twilio
+# The "ear" that listens to Twilio, processes the incoming audio, and puts it into the `audio_queue`.
 async def twilio_receiver(twilio_ws, audio_queue, streamsid_queue):
-    pass
+    """
+    Receives and processes audio data from the Twilio WebSocket.
+
+    This function listens for messages from Twilio, specifically handling 'start',
+    'media', and 'stop' events. It decodes the base64-encoded audio from 'media'
+    events, buffers it, and then chunks it into a consistent size before
+    placing it into the audio_queue for the sts_sender to process.
+    """
+    # Create a buffer to accumulate incoming audio data.
+    inbuffer = bytearray(b"")
+    # Define the desired chunk size in bytes. This corresponds to 200ms of audio
+    # at an 8000Hz sample rate, which is a common size for streaming ASR.
+    BUFFER_SIZE = 20 * 160
+
+    # Asynchronously iterate through messages from the Twilio WebSocket.
+    async for message in twilio_ws:
+        try:
+            # Parse the incoming JSON message.
+            data = json.loads(message)
+            event = data["event"]
+
+            # Handle the 'start' event to get the stream SID.
+            if event == "start":
+                print("get our streamsid")
+                start = data["start"]
+                streamsid = start["streamsid"]
+                # Place the stream SID in the queue for other tasks to use.
+                streamsid_queue.put_nowait(streamsid)
+            # The 'connected' event is a confirmation and can be ignored.
+            elif event == "connected":
+                continue
+            # Handle the 'media' event, which contains the audio data.
+            elif event == "media":
+                media = data["media"]
+                # Decode the base64-encoded audio payload.
+                chunk = base64.b64decode(media["payload"])
+                # Process only the 'inbound' track (audio from the user).
+                if media["track"] == "inbound":
+                    inbuffer.extend(chunk)
+            # Handle the 'stop' event to end the session.
+            elif event == "stop":
+                break
+
+            # Process the buffer and create audio chunks.
+            while len(inbuffer) >= BUFFER_SIZE:
+                # Extract a chunk of the defined size.
+                chunk = inbuffer[:BUFFER_SIZE]
+                # Put the audio chunk into the queue for the sender.
+                audio_queue.put_nowait(chunk)
+                # Remove the processed chunk from the buffer.
+                inbuffer = inbuffer[BUFFER_SIZE:]
+        except Exception:
+            # If any error occurs, break the loop to terminate.
+            break
 
 
+# The main entry point for a call, which orchestrates the other
 async def twilio_handler(twilio_ws):
     """
     Handles the Twilio WebSocket connection.

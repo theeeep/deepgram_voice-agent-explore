@@ -18,3 +18,60 @@ This `twilio_handler` function is the heart of the voice agent, managing the rea
     *   **`twilio_receiver`**: Listens for messages (primarily the user's voice audio) *from* Twilio and puts the audio and stream ID into their respective queues.
 
 8.  **`await twilio_ws.close()`**: Once the concurrent tasks are complete (which usually happens when the call is hung up), the connection to Twilio is closed.
+
+
+## twilio_receiver
+
+High-Level Purpose
+
+The primary job of this function is to act as the "ear" of your voice agent. It listens for all messages from Twilio, but it's specifically designed to:
+1.  Identify the specific call it's handling.
+2.  Isolate the user's speech from other call data.
+3.  Package that speech into correctly sized chunks for Deepgram to process.
+
+### Detailed Breakdown
+
+Let's go through it section by section:
+
+1.  **Initialization**
+    ```python
+    inbuffer = bytearray(b"")
+    BUFFER_SIZE = 20 * 160
+    ```
+    *   `inbuffer`: This creates an empty, mutable buffer. Audio data arrives from Twilio in small packets of varying sizes. This buffer collects those packets before they are sent to Deepgram.
+    *   `BUFFER_SIZE`: This defines the size of the audio chunks (in bytes) that your agent will send to Deepgram. Sending audio in uniform, small chunks (here, likely 200ms worth) is standard practice for real-time streaming speech recognition.
+
+2.  **Message Loop and Event Handling**
+    ```python
+    async for message in twilio_ws:
+        # ...
+        data = json.loads(message)
+        event = data["event"]
+    ```
+    The code continuously processes incoming JSON messages from Twilio and checks the `event` type to decide what to do.
+
+    *   **`if event == "start":`**: This handles the very first message of a media stream. It grabs the unique `streamsid` for the call and puts it in the `streamsid_queue`. This is crucial so that other parts of your app (like the part that sends responses back) know which call to send them to.
+
+    *   **`elif event == "media":`**: This is the most important part. It handles the actual audio data.
+        *   `chunk = base64.b64decode(media["payload"])`: It decodes the audio data from base64 into raw bytes.
+        *   `if media["track"] == "inbound":`: This is a critical filter. A Twilio stream contains both `"inbound"` audio (what the user is saying) and `"outbound"` audio (what the agent is saying back to the user). This line ensures you only process the user's speech and don't create a feedback loop.
+        *   `inbuffer.extend(chunk)`: The user's audio bytes are added to the buffer.
+
+    *   **`elif event == "stop":`**: When Twilio sends a `stop` message (e.g., the user hangs up), the loop is broken, and the function will eventually finish.
+
+3.  **Audio Chunking**
+    ```python
+    while len(inbuffer) >= BUFFER_SIZE:
+        chunk = inbuffer[:BUFFER_SIZE]
+        audio_queue.put_nowait(chunk)
+        inbuffer = inbuffer[BUFFER_SIZE:]
+    ```
+    This loop runs every time new audio is added to the `inbuffer`.
+    *   It checks if there's enough data in the buffer to create a full-sized chunk.
+    *   If yes, it slices off one `BUFFER_SIZE` chunk.
+    *   `audio_queue.put_nowait(chunk)`: It puts the perfectly sized audio chunk into the `audio_queue`, where it's now ready for the `sts_sender` to grab it and send it to Deepgram.
+    *   `inbuffer = inbuffer[BUFFER_SIZE:]`: It removes the chunk it just processed from the buffer, keeping the buffer clean.
+
+### Summary
+
+This function is an efficient and robust way to handle the complexities of a real-time audio stream. It correctly buffers incoming data, separates it into uniform chunks, and uses queues to pass the data to the next part of the process without blocking.
