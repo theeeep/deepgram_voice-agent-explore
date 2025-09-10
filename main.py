@@ -27,17 +27,66 @@ async def handle_barge_in(decoded, twilio_ws, streamsid):
     pass
 
 
-async def handle_text_message(decoded, sts_ws, streamsid):
+async def handle_text_message(decoded, sts_ws, streamsid, twilio_ws):
     pass
 
 
+# will take the audio chunks from the `audio_queue` and send them to the Deepgram Agent (`sts_ws`)
 async def sts_sender(sts_ws, audio_queue):
-    pass
+    print("sts_sender started")
+    while True:
+        chunk = await audio_queue.get()
+        await sts_ws.send(chunk)
 
 
-# Voice Agent
+# The "mouth" that listens to the Deepgram Agent and sends audio to Twilio
 async def sts_receiver(sts_ws, twilio_ws, streamsid_queue):
-    pass
+    """
+    Receives messages from the Deepgram Agent and forwards them to Twilio.
+
+    This function acts as the "mouth" of the agent, handling two types of
+    messages from Deepgram:
+    1. Text messages (JSON): These are control messages or transcripts which are
+       passed to `handle_text_message`.
+    2. Audio messages (bytes): This is the synthesized voice from the agent.
+       This function encodes it and sends it to Twilio to be played on the call.
+    """
+    print("sts_receiver started")
+    # Wait for the stream SID to be available, ensuring we know which call
+    # to send audio back to.
+    streamsid = await streamsid_queue.get()
+
+    # Asynchronously iterate through messages from the Deepgram websocket.
+    async for message in sts_ws:
+        # Check if the message is a string (JSON).
+        if type(message) is str:
+            print(message)
+            # Decode the JSON string into a Python dictionary.
+            decoded = json.loads(message)
+            # Pass the decoded message to a handler for further processing.
+            # This is where you'd handle agent intents, barge-in, etc.
+            await handle_text_message(decoded, twilio_ws, sts_ws, streamsid)
+            # Continue to the next message.
+            continue
+
+        # If the message is not a string, it's raw audio data (bytes).
+        # This is the agent's voice, encoded in µ-law format.
+        raw_mulaw = message
+
+        # Prepare a Twilio 'media' message. This is the required format
+        # for sending audio to be played on the call.
+        media_message = {
+            "event": "media",
+            "streamSid": streamsid,
+            "media": {
+                # The audio payload must be base64 encoded and sent as a string.
+                "payload": base64.b64encode(raw_mulaw).decode("ascii")
+            },
+        }
+
+        # Send the JSON-formatted media message to the Twilio websocket.
+        # Twilio will then play this audio back to the user.
+        await twilio_ws.send(json.dumps(media_message))
 
 
 # The "ear" that listens to Twilio, processes the incoming audio, and puts it into the `audio_queue`.

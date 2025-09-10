@@ -20,7 +20,7 @@ This `twilio_handler` function is the heart of the voice agent, managing the rea
 8.  **`await twilio_ws.close()`**: Once the concurrent tasks are complete (which usually happens when the call is hung up), the connection to Twilio is closed.
 
 
-## twilio_receiver
+## `twilio_receiver`
 
 High-Level Purpose
 
@@ -75,3 +75,20 @@ Let's go through it section by section:
 ### Summary
 
 This function is an efficient and robust way to handle the complexities of a real-time audio stream. It correctly buffers incoming data, separates it into uniform chunks, and uses queues to pass the data to the next part of the process without blocking.
+
+
+## `sts_sender`
+
+ The `sts_sender` function acts as a bridge. It continuously pulls audio chunks from the `audio_queue` (where `twilio_receiver` places them) and sends them directly to the Deepgram Agent through the `sts_ws` WebSocket connection. In short, it's responsible for sending the user's voice to Deepgram.
+
+
+Function Explanation: `sts_receiver`
+
+This asynchronous function acts as the "mouth" of your voice agent. Its primary job is to listen for messages coming *from* the Deepgram Agent and deliver them to the user via the Twilio websocket.
+
+It handles two different types of messages from Deepgram:
+
+1.  **Audio Data (bytes)**: When the Deepgram agent speaks, it sends the voice as raw audio data (in µ-law format, which is standard for telephony). This function receives these bytes, encodes them into Base64, wraps them in the specific JSON format that Twilio requires for a `media` event, and sends it to Twilio. Twilio then plays this audio to the user on the call.
+2.  **Text Data (string)**: The agent can also send text-based messages, which are formatted as JSON strings. These might include transcription of the user's speech, notifications about the agent's status, or other metadata. The function decodes this JSON and passes it to the `handle_text_message` function for further processing (which is currently a placeholder).
+
+In short, `sts_receiver` is responsible for taking the agent's voice and other messages and making sure they get back to the user on the phone call.
