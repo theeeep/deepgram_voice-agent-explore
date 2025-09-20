@@ -24,11 +24,18 @@ def load_config():
 
 
 async def handle_barge_in(decoded, twilio_ws, streamsid):
-    pass
+    if decoded["type"] == "UserStartedSpeaking":
+        clear_message = {
+            "event": "clear",
+            "streamSid": streamsid,
+        }
+        await twilio_ws.send(json.dumps(clear_message))
 
 
 async def handle_text_message(decoded, sts_ws, streamsid, twilio_ws):
-    pass
+    await handle_barge_in(decoded, twilio_ws, streamsid)
+
+    # TODO: handle function calling
 
 
 # will take the audio chunks from the `audio_queue` and send them to the Deepgram Agent (`sts_ws`)
@@ -65,7 +72,7 @@ async def sts_receiver(sts_ws, twilio_ws, streamsid_queue):
             decoded = json.loads(message)
             # Pass the decoded message to a handler for further processing.
             # This is where you'd handle agent intents, barge-in, etc.
-            await handle_text_message(decoded, twilio_ws, sts_ws, streamsid)
+            await handle_text_message(decoded, sts_ws, streamsid, twilio_ws)
             # Continue to the next message.
             continue
 
@@ -116,7 +123,7 @@ async def twilio_receiver(twilio_ws, audio_queue, streamsid_queue):
             if event == "start":
                 print("get our streamsid")
                 start = data["start"]
-                streamsid = start["streamsid"]
+                streamsid = start["streamSid"]
                 # Place the stream SID in the queue for other tasks to use.
                 streamsid_queue.put_nowait(streamsid)
             # The 'connected' event is a confirmation and can be ignored.
@@ -142,8 +149,9 @@ async def twilio_receiver(twilio_ws, audio_queue, streamsid_queue):
                 audio_queue.put_nowait(chunk)
                 # Remove the processed chunk from the buffer.
                 inbuffer = inbuffer[BUFFER_SIZE:]
-        except Exception:
-            # If any error occurs, break the loop to terminate.
+        except Exception as e:
+            # If any error occurs, print it and break the loop to terminate.
+            print(f"Error in twilio_receiver: {e}")
             break
 
 

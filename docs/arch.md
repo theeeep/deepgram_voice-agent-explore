@@ -82,7 +82,7 @@ This function is an efficient and robust way to handle the complexities of a rea
  The `sts_sender` function acts as a bridge. It continuously pulls audio chunks from the `audio_queue` (where `twilio_receiver` places them) and sends them directly to the Deepgram Agent through the `sts_ws` WebSocket connection. In short, it's responsible for sending the user's voice to Deepgram.
 
 
-Function Explanation: `sts_receiver`
+## Function Explanation: `sts_receiver`
 
 This asynchronous function acts as the "mouth" of your voice agent. Its primary job is to listen for messages coming *from* the Deepgram Agent and deliver them to the user via the Twilio websocket.
 
@@ -92,3 +92,17 @@ It handles two different types of messages from Deepgram:
 2.  **Text Data (string)**: The agent can also send text-based messages, which are formatted as JSON strings. These might include transcription of the user's speech, notifications about the agent's status, or other metadata. The function decodes this JSON and passes it to the `handle_text_message` function for further processing (which is currently a placeholder).
 
 In short, `sts_receiver` is responsible for taking the agent's voice and other messages and making sure they get back to the user on the phone call.
+
+
+## Function Explanation: `handle_barge_in`
+
+This `handle_barge_in` function is designed to manage interruptions from the user during a conversation with the voice agent.
+
+Here's a breakdown of its functionality:
+
+1.  **Purpose**: It allows a user to "barge in" or interrupt the agent while it is speaking.
+2.  **Trigger**: It checks if the message `decoded` from Deepgram has a `type` of `"UserStartedSpeaking"`. This event is sent by Deepgram's agent system when it detects that the human user has begun to speak.
+3.  **Action**: If the user has started speaking, the function constructs a `clear_message` to send to Twilio. This message has an `event` type of `clear` and specifies the `streamSid` of the current call.
+4.  **Result**: When Twilio receives this `clear` event, it immediately stops and clears any audio that is currently queued to be played to the user. This effectively silences the agent, allowing the user's speech to be the focus.
+
+In short, this function stops the agent from talking as soon as the user starts talking.
